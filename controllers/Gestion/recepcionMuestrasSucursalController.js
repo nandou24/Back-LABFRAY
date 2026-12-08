@@ -100,8 +100,24 @@ const buscarPacientes = async (req, res) => {
 
 // ====== Resolver servicios habilitados y su composición clínica ======
 const serviciosDelConvenio = async asociado => {
-  const habilitados = [...new Set((asociado.serviciosHabilitados || [])
-    .map(s => String(s.servicioId || '')).filter(esId))];
+  const modalidades = new Map();
+  const incluir = (lista, modalidad) => {
+    for (const item of lista || []) {
+      const id = String(item.servicioId || '');
+      if (!esId(id)) continue;
+      if (modalidades.has(id) && modalidades.get(id) !== modalidad) {
+        fallo('El convenio tiene un servicio asignado simultáneamente a tarifario y comisión');
+      }
+      modalidades.set(id, modalidad);
+    }
+  };
+  if (asociado.convenio?.enviaMuestras === true) {
+    incluir(asociado.serviciosHabilitadosTarifario, 'TARIFARIO');
+  }
+  if (asociado.convenio?.derivaPacientes === true) {
+    incluir(asociado.serviciosHabilitadosComisionables, 'COMISION');
+  }
+  const habilitados = [...modalidades.keys()];
   if (!habilitados.length) return new Map();
 
   const servicios = await Servicio.find({ _id: { $in: habilitados }, estadoServicio: true })
@@ -163,7 +179,9 @@ const serviciosDelConvenio = async asociado => {
     disponibles.set(String(servicio._id), {
       servicioId: servicio._id, codServicio: servicio.codServicio,
       nombreServicio: servicio.nombreServicio, claseServicio: servicio.claseServicio,
-      tipoServicio: servicio.tipoServicio || 'Paquete', componentesLaboratorio: componentes,
+      tipoServicio: servicio.tipoServicio || 'Paquete',
+      modalidadComercial: modalidades.get(String(servicio._id)),
+      componentesLaboratorio: componentes,
     });
   }
   return disponibles;
@@ -175,13 +193,14 @@ const buscarServicios = async (req, res) => {
   if (!esId(asociadoId)) return error(res, 400, 'Seleccione un asociado');
   try {
     const asociado = await Asociado.findOne({ _id: asociadoId, activo: true,
-      'convenio.enviaMuestras': true }).select('serviciosHabilitados').lean();
+      'convenio.enviaMuestras': true })
+      .select('convenio.enviaMuestras convenio.derivaPacientes serviciosHabilitadosTarifario serviciosHabilitadosComisionables').lean();
     if (!asociado) return error(res, 422, 'El asociado no está habilitado para enviar muestras');
     const disponibles = await serviciosDelConvenio(asociado);
     const search = texto(req.query.search, 90).toLocaleLowerCase('es');
     const servicios = [...disponibles.values()].filter(s => !search ||
       `${s.codServicio} ${s.nombreServicio} ${s.tipoServicio}`.toLocaleLowerCase('es').includes(search))
-      .map(({ componentesLaboratorio, ...s }) => ({ ...s,
+      .map(({ componentesLaboratorio, servicioId, ...s }) => ({ ...s, _id: servicioId,
         totalComponentes: componentesLaboratorio.length }))
       .sort((a, b) => a.nombreServicio.localeCompare(b.nombreServicio, 'es'));
     return res.json({ ok: true, servicios });
@@ -335,7 +354,7 @@ const resumenPaciente = p => ({ clave: p.clave, pacienteId: String(p.pacienteId 
   nombre: p.nombre, tipoDoc: p.tipoDoc, nroDoc: p.nroDoc, hc: p.hc,
   sexo: p.sexo, fechaNacimiento: p.fechaNacimiento, edadDeclarada: p.edadDeclarada,
   unidadEdad: p.unidadEdad, telefono: p.telefono,
-  servicios: (p.servicios || []).map(t => `${t.codServicio}: ${t.nombreServicio}`) });
+  servicios: (p.servicios || []).map(t => `${t.codServicio}: ${t.nombreServicio} (${t.modalidadComercial || 'SIN_MODALIDAD'})`) });
 const resumenRecipiente = r => ({ clavePaciente: r.clavePaciente,
   recipiente: r.tuboEnvaseNombre, tuboEnvaseId: String(r.tuboEnvaseId || ''),
   cantidadDeclarada: r.cantidadDeclarada, codigoEtiqueta: r.codigoEtiqueta,
@@ -468,6 +487,7 @@ const edicion = async (req, res) => {
       servicios: (p.servicios || []).map(s => ({ _id: s.servicioId,
         codServicio: s.codServicio, nombreServicio: s.nombreServicio,
         claseServicio: s.claseServicio, tipoServicio: s.tipoServicio,
+        modalidadComercial: s.modalidadComercial,
         totalComponentes: (s.componentesLaboratorio || []).length })),
     }));
     const recipientes = (r.recipientes || []).map(x => ({

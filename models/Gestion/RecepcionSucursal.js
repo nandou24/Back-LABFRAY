@@ -29,6 +29,7 @@ const servicioSchema = new Schema({
   nombreServicio: { type: String, required: true, trim: true },
   claseServicio: { type: String, enum: ['INDIVIDUAL', 'PAQUETE'], required: true },
   tipoServicio: { type: String, default: '', trim: true },
+  modalidadComercial: { type: String, required: true, enum: ['TARIFARIO', 'COMISION'] },
   componentesLaboratorio: { type: [componenteLaboratorioSchema], default: [] },
 }, { _id: false });
 

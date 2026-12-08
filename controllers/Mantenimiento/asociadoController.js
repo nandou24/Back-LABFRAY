@@ -188,13 +188,13 @@ async function construir(body) {
     if (!especialidad || String(especialidad.profesionRef) !== String(id.profesionId)) fallar('La especialidad no pertenece a la profesión seleccionada');
   }
   const convenio = convenioValido(body.convenio);
-  const serviciosHabilitados = await tarifasValidas(body.serviciosHabilitados ?? []);
-  if (!convenio.enviaMuestras && serviciosHabilitados.length) fallar('El convenio no incluye envío de muestras con tarifario');
-  const idsTarifario = new Set(serviciosHabilitados.map(s => String(s.servicioId)));
-  const comisiones = await comisionesValidas(convenio, body.serviciosComisionables ?? [], idsTarifario);
+  const serviciosHabilitadosTarifario = await tarifasValidas(body.serviciosHabilitadosTarifario ?? []);
+  if (!convenio.enviaMuestras && serviciosHabilitadosTarifario.length) fallar('El convenio no incluye envío de muestras con tarifario');
+  const idsTarifario = new Set(serviciosHabilitadosTarifario.map(s => String(s.servicioId)));
+  const comisiones = await comisionesValidas(convenio, body.serviciosHabilitadosComisionables ?? [], idsTarifario);
   convenio.comisionesPorTipo = comisiones.porTipo;
   return { ...id, sedes: sedesValidas(body.sedes), convenio,
-    serviciosHabilitados, serviciosComisionables: comisiones.porServicio,
+    serviciosHabilitadosTarifario, serviciosHabilitadosComisionables: comisiones.porServicio,
     comprobantes: comprobantesValidos(body.comprobantes), observaciones: str(body.observaciones),
     activo: body.activo !== false };
 }

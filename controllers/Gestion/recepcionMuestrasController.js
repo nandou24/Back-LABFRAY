@@ -183,7 +183,7 @@ const catalogosRecipientes = async (req, res) => {
 const pruebasPermitidas = async maestro => {
   const visitados = new Set();
   const permitidas = new Set();
-  let pendientes = (maestro.serviciosHabilitados || []).map(s => String(s.servicioId || '')).filter(Boolean);
+  let pendientes = (maestro.serviciosHabilitadosTarifario || []).map(s => String(s.servicioId || '')).filter(Boolean);
   for (let nivel = 0; nivel < 4 && pendientes.length; nivel++) {
     const lote = [...new Set(pendientes)].filter(id => !visitados.has(id));
     lote.forEach(id => visitados.add(id));
@@ -242,7 +242,7 @@ const buscarPruebas = async (req, res) => {
     if (origenTipo === 'ASOCIADO') {
       const asociado = await Asociado.findOne({
         _id: asociadoId, activo: true, 'convenio.enviaMuestras': true,
-      }).select('serviciosHabilitados').lean();
+      }).select('serviciosHabilitadosTarifario').lean();
       if (!asociado) return error(res, 422, 'Asociado no habilitado para enviar muestras');
       autorizadas = [...await pruebasPermitidas(asociado)];
       if (!autorizadas.length) return res.json({ ok: true, pruebas: [] });
