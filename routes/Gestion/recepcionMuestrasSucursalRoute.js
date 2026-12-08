@@ -26,7 +26,7 @@ router.use(controller.contextoSucursal);
 router.get("/catalogos", controller.catalogos);
 router.get("/catalogos-recipientes", controller.catalogosRecipientes);
 router.get("/pacientes", controller.buscarPacientes);
-router.get("/pruebas", controller.buscarPruebas);
+router.get("/servicios", controller.buscarServicios);
 router.get("/", controller.listar);
 router.get("/:id/historial", controller.historial);
 router.get("/:id/edicion", controller.edicion);

@@ -98,46 +98,94 @@ const buscarPacientes = async (req, res) => {
   } catch (e) { console.error('Pacientes sucursal:', e); return error(res, 500, 'No se pudo buscar pacientes'); }
 };
 
-// ====== Resolver convenios y paquetes hasta cuatro niveles como Central ======
-const permitidasPorConvenio = async asociado => {
-  const visitados = new Set();
-  const pruebas = new Set();
-  let pendientes = (asociado.serviciosHabilitados || []).map(s => String(s.servicioId || '')).filter(esId);
-  for (let nivel = 0; nivel < 4 && pendientes.length; nivel++) {
-    const ids = [...new Set(pendientes)].filter(id => !visitados.has(id));
-    ids.forEach(id => visitados.add(id));
-    if (!ids.length) break;
-    const servicios = await Servicio.find({ _id: { $in: ids }, estadoServicio: true })
-      .select('examenesServicio serviciosIncluidos').lean();
-    pendientes = [];
-    for (const s of servicios) {
-      for (const e of (s.examenesServicio || [])) {
-        if (e.tipoExamen === 'LABORATORIO' && e.referenciaId) pruebas.add(String(e.referenciaId));
+// ====== Resolver servicios habilitados y su composición clínica ======
+const serviciosDelConvenio = async asociado => {
+  const habilitados = [...new Set((asociado.serviciosHabilitados || [])
+    .map(s => String(s.servicioId || '')).filter(esId))];
+  if (!habilitados.length) return new Map();
+
+  const servicios = await Servicio.find({ _id: { $in: habilitados }, estadoServicio: true })
+    .select('_id codServicio nombreServicio claseServicio tipoServicio examenesServicio serviciosIncluidos').lean();
+  const idsIncluidos = [...new Set(servicios.flatMap(s => (s.serviciosIncluidos || [])
+    .map(x => String(x.servicioId || '')).filter(esId)))];
+  const incluidos = idsIncluidos.length ? await Servicio.find({
+    _id: { $in: idsIncluidos }, estadoServicio: true, claseServicio: 'INDIVIDUAL',
+  }).select('_id codServicio nombreServicio claseServicio tipoServicio examenesServicio').lean() : [];
+  const porIncluido = new Map(incluidos.map(s => [String(s._id), s]));
+  const todos = [...servicios, ...incluidos];
+  const idsPruebas = [...new Set(todos.flatMap(s => (s.examenesServicio || [])
+    .filter(e => e.tipoExamen === 'LABORATORIO' && e.referenciaId)
+    .map(e => String(e.referenciaId))))];
+  const pruebas = idsPruebas.length ? await PruebaLab.find({
+    _id: { $in: idsPruebas }, estadoPrueba: 'ACTIVO',
+  }).select('_id codPruebaLab nombrePruebaLab').lean() : [];
+  const porPrueba = new Map(pruebas.map(p => [String(p._id), p]));
+
+  // ====== Construir snapshot desde el maestro, nunca desde el cliente ======
+  const componentesDe = (servicio, cantidadServicio) => {
+    const componentes = (servicio.examenesServicio || [])
+      .filter(e => e.tipoExamen === 'LABORATORIO');
+    if (!componentes.length || componentes.some(e => !porPrueba.has(String(e.referenciaId)))) return null;
+    return componentes.map(e => {
+      const prueba = porPrueba.get(String(e.referenciaId));
+      return { servicioComponenteId: servicio._id, codServicioComponente: servicio.codServicio,
+        pruebaLabId: prueba._id, codPruebaLab: prueba.codPruebaLab,
+        nombrePruebaLab: prueba.nombrePruebaLab, cantidadServicio,
+        numeroInstancias: e.numeroInstancias ?? 1,
+        modalidadInstancias: e.modalidadInstancias ?? 'UNICA',
+        etiquetasInstancias: e.etiquetasInstancias ?? [] };
+    });
+  };
+
+  const disponibles = new Map();
+  for (const servicio of servicios) {
+    let componentes = [];
+    if (servicio.claseServicio === 'INDIVIDUAL') {
+      componentes = componentesDe(servicio, 1);
+    } else if (servicio.claseServicio === 'PAQUETE') {
+      const partes = servicio.serviciosIncluidos || [];
+      if (!partes.length) continue;
+      let valido = true;
+      for (const item of partes) {
+        const individual = porIncluido.get(String(item.servicioId));
+        const cantidad = Number(item.cantidad ?? 1);
+        if (!individual || !Number.isSafeInteger(cantidad) || cantidad < 1) { valido = false; break; }
+        const porcion = componentesDe(individual, cantidad);
+        // ====== Un paquete puede incluir servicios no laboratoriales ======
+        if (!porcion && (individual.examenesServicio || []).some(e => e.tipoExamen === 'LABORATORIO')) {
+          valido = false; break;
+        }
+        if (porcion) componentes.push(...porcion);
       }
-      for (const incluido of (s.serviciosIncluidos || [])) {
-        if (incluido.servicioId && !visitados.has(String(incluido.servicioId))) pendientes.push(String(incluido.servicioId));
-      }
-    }
+      if (!valido) continue;
+    } else continue;
+    if (!componentes?.length) continue;
+    disponibles.set(String(servicio._id), {
+      servicioId: servicio._id, codServicio: servicio.codServicio,
+      nombreServicio: servicio.nombreServicio, claseServicio: servicio.claseServicio,
+      tipoServicio: servicio.tipoServicio || 'Paquete', componentesLaboratorio: componentes,
+    });
   }
-  return pruebas;
+  return disponibles;
 };
 
-const buscarPruebas = async (req, res) => {
+// ====== El convenio autoriza servicios, no pruebas aisladas ======
+const buscarServicios = async (req, res) => {
   const asociadoId = texto(req.query.asociadoId, 40);
   if (!esId(asociadoId)) return error(res, 400, 'Seleccione un asociado');
   try {
     const asociado = await Asociado.findOne({ _id: asociadoId, activo: true,
       'convenio.enviaMuestras': true }).select('serviciosHabilitados').lean();
-    if (!asociado) return error(res, 422, 'El asociado no está habilitado');
-    const ids = [...await permitidasPorConvenio(asociado)];
-    if (!ids.length) return res.json({ ok: true, pruebas: [] });
-    const search = texto(req.query.search, 90);
-    const filtro = { _id: { $in: ids }, estadoPrueba: 'ACTIVO' };
-    if (search) filtro.$or = [{ codPruebaLab: regExp(search) }, { nombrePruebaLab: regExp(search) }];
-    const pruebas = await PruebaLab.find(filtro).select('_id codPruebaLab nombrePruebaLab areaLab')
-      .sort({ nombrePruebaLab: 1 }).limit(3000).lean();
-    return res.json({ ok: true, pruebas });
-  } catch (e) { console.error('Pruebas sucursal:', e); return error(res, 500, 'No se pudieron consultar las pruebas'); }
+    if (!asociado) return error(res, 422, 'El asociado no está habilitado para enviar muestras');
+    const disponibles = await serviciosDelConvenio(asociado);
+    const search = texto(req.query.search, 90).toLocaleLowerCase('es');
+    const servicios = [...disponibles.values()].filter(s => !search ||
+      `${s.codServicio} ${s.nombreServicio} ${s.tipoServicio}`.toLocaleLowerCase('es').includes(search))
+      .map(({ componentesLaboratorio, ...s }) => ({ ...s,
+        totalComponentes: componentesLaboratorio.length }))
+      .sort((a, b) => a.nombreServicio.localeCompare(b.nombreServicio, 'es'));
+    return res.json({ ok: true, servicios });
+  } catch (e) { console.error('Servicios sucursal:', e); return error(res, 500, 'No se pudieron consultar los servicios'); }
 };
 
 // ====== Validar todos los IDs y reconstruir snapshots desde maestros ======
@@ -157,20 +205,20 @@ const prepararDatos = async body => {
     fallo('Registre de 1 a 80 pacientes y de 1 a 150 grupos de recipientes');
   }
   const claves = new Set();
-  const pruebasIds = new Set();
+  const serviciosIds = new Set();
   const idsPaciente = new Set();
   const pacientes = pacientesInput.map(p => {
     const clave = texto(p?.clave, 80);
     if (!clave || claves.has(clave) || !texto(p?.apePat, 80) || !texto(p?.nombres, 120) ||
-        !Array.isArray(p.pruebas) || !p.pruebas.length || p.pruebas.length > 100) {
-      fallo('Cada paciente debe identificarse y tener al menos una prueba');
+        !Array.isArray(p.servicios) || !p.servicios.length || p.servicios.length > 100) {
+      fallo('Cada atención debe identificarse y tener al menos un servicio');
     }
     claves.add(clave);
     const repetidas = new Set();
-    const ids = p.pruebas.map(pr => {
-      const id = texto(pr?._id, 40);
-      if (!esId(id) || repetidas.has(id)) fallo('Hay pruebas inválidas o repetidas en una misma atención');
-      repetidas.add(id); pruebasIds.add(id); return id;
+    const ids = p.servicios.map(servicio => {
+      const id = texto(servicio?._id || servicio?.servicioId, 40);
+      if (!esId(id) || repetidas.has(id)) fallo('Hay servicios inválidos o repetidos en una misma atención');
+      repetidas.add(id); serviciosIds.add(id); return id;
     });
     const pacienteId = p.pacienteId ? texto(p.pacienteId, 40) : null;
     if (pacienteId && !esId(pacienteId)) fallo('Identificador de paciente inválido');
@@ -186,7 +234,7 @@ const prepararDatos = async body => {
     return { clave, pacienteId, hc: '', apePat: texto(p.apePat, 80), apeMat: texto(p.apeMat, 80),
       nombres: texto(p.nombres, 120), tipoDoc: texto(p.tipoDoc, 30), nroDoc: texto(p.nroDoc, 40),
       sexo: texto(p.sexo, 30), fechaNacimiento: fecha, edadDeclarada: edad,
-      unidadEdad: unidad, telefono: texto(p.telefono, 30), pruebasIds: ids };
+      unidadEdad: unidad, telefono: texto(p.telefono, 30), serviciosIds: ids };
   });
 
   if (idsPaciente.size) {
@@ -213,12 +261,10 @@ const prepararDatos = async body => {
     if (existente) fallo(`El DNI ${existente.nroDoc} ya pertenece a un paciente del maestro. Selecciónelo para registrar una atención independiente.`, 422);
   }
 
-  const autorizadas = await permitidasPorConvenio(asociado);
-  if ([...pruebasIds].some(id => !autorizadas.has(id))) fallo('El convenio del asociado no permite una o más pruebas');
-  const pruebas = await PruebaLab.find({ _id: { $in: [...pruebasIds] }, estadoPrueba: 'ACTIVO' })
-    .select('_id codPruebaLab nombrePruebaLab areaLab').lean();
-  if (pruebas.length !== pruebasIds.size) fallo('Una prueba no está disponible actualmente');
-  const mapaPruebas = new Map(pruebas.map(p => [String(p._id), p]));
+  const autorizados = await serviciosDelConvenio(asociado);
+  if ([...serviciosIds].some(id => !autorizados.has(id))) {
+    fallo('El convenio del asociado no habilita uno o más servicios de laboratorio seleccionados');
+  }
   const pacientesFinal = pacientes.map(p => ({
     clave: p.clave, pacienteId: p.pacienteId, hc: p.hc,
     apePat: p.apePat, apeMat: p.apeMat, nombres: p.nombres,
@@ -226,10 +272,7 @@ const prepararDatos = async body => {
     tipoDoc: p.tipoDoc, nroDoc: p.nroDoc, sexo: p.sexo,
     fechaNacimiento: p.fechaNacimiento, edadDeclarada: p.edadDeclarada,
     unidadEdad: p.unidadEdad, telefono: p.telefono,
-    pruebas: p.pruebasIds.map(id => ({ pruebaLabId: mapaPruebas.get(id)._id,
-      codPruebaLab: mapaPruebas.get(id).codPruebaLab,
-      nombrePruebaLab: mapaPruebas.get(id).nombrePruebaLab,
-      areaLab: mapaPruebas.get(id).areaLab || '' })),
+    servicios: p.serviciosIds.map(id => autorizados.get(id)),
   }));
   const tuboIds = new Set();
   const etiquetas = new Set();
@@ -292,7 +335,7 @@ const resumenPaciente = p => ({ clave: p.clave, pacienteId: String(p.pacienteId 
   nombre: p.nombre, tipoDoc: p.tipoDoc, nroDoc: p.nroDoc, hc: p.hc,
   sexo: p.sexo, fechaNacimiento: p.fechaNacimiento, edadDeclarada: p.edadDeclarada,
   unidadEdad: p.unidadEdad, telefono: p.telefono,
-  pruebas: (p.pruebas || []).map(t => `${t.codPruebaLab}: ${t.nombrePruebaLab}`) });
+  servicios: (p.servicios || []).map(t => `${t.codServicio}: ${t.nombreServicio}`) });
 const resumenRecipiente = r => ({ clavePaciente: r.clavePaciente,
   recipiente: r.tuboEnvaseNombre, tuboEnvaseId: String(r.tuboEnvaseId || ''),
   cantidadDeclarada: r.cantidadDeclarada, codigoEtiqueta: r.codigoEtiqueta,
@@ -414,14 +457,18 @@ const edicion = async (req, res) => {
     const r = await RecepcionSucursal.findOne({ _id: req.params.id, ...scope(req) }).lean();
     if (!r) return error(res, 404, 'Recepción no encontrada en su sucursal');
     if (r.estado !== 'DISPONIBLE_PARA_ENVIO') return error(res, 409, 'La recepción ya no admite edición');
+    if ((r.pacientes || []).some(p => (p.pruebas || []).length && !(p.servicios || []).length))
+      return error(res, 409, 'Recepción anterior con pruebas sin servicio comercial: requiere migración explícita antes de editar');
     const pacientes = (r.pacientes || []).map(p => ({
       clave: p.clave, pacienteId: p.pacienteId || null, hc: p.hc || '',
       tipoDoc: p.tipoDoc || '', nroDoc: p.nroDoc || '', nombres: p.nombres || '',
       apePat: p.apePat || '', apeMat: p.apeMat || '', sexo: p.sexo || '',
       fechaNacimiento: p.fechaNacimiento || null, edadDeclarada: p.edadDeclarada ?? null,
       unidadEdad: p.unidadEdad || 'ANIOS', telefono: p.telefono || '',
-      pruebas: (p.pruebas || []).map(pr => ({ _id: pr.pruebaLabId,
-        codPruebaLab: pr.codPruebaLab, nombrePruebaLab: pr.nombrePruebaLab, areaLab: pr.areaLab })),
+      servicios: (p.servicios || []).map(s => ({ _id: s.servicioId,
+        codServicio: s.codServicio, nombreServicio: s.nombreServicio,
+        claseServicio: s.claseServicio, tipoServicio: s.tipoServicio,
+        totalComponentes: (s.componentesLaboratorio || []).length })),
     }));
     const recipientes = (r.recipientes || []).map(x => ({
       clave: String(x._id), clavePaciente: x.clavePaciente, tuboEnvaseId: x.tuboEnvaseId,
@@ -452,6 +499,8 @@ const actualizar = async (req, res) => {
     const anterior = await RecepcionSucursal.findOne({ _id: req.params.id, ...scope(req) }).lean();
     if (!anterior) return error(res, 404, 'Recepción no encontrada en su sucursal');
     if (anterior.estado !== 'DISPONIBLE_PARA_ENVIO') return error(res, 409, 'La recepción ya no admite edición');
+    if ((anterior.pacientes || []).some(p => (p.pruebas || []).length && !(p.servicios || []).length))
+      return error(res, 409, 'Recepción anterior con pruebas sin servicio comercial: requiere migración explícita antes de editar');
     if (anterior.__v !== req.body.version) return error(res, 409, 'Otro operador modificó la recepción; vuelva a cargarla');
     const datos = await prepararDatos(req.body);
     const nuevosIds = new Set();
@@ -504,4 +553,4 @@ const historial = async (req, res) => {
 };
 
 module.exports = { contextoSucursal, catalogos, catalogosRecipientes,
-  buscarPacientes, buscarPruebas, crear, listar, detalle, edicion, actualizar, historial };
+  buscarPacientes, buscarServicios, crear, listar, detalle, edicion, actualizar, historial };

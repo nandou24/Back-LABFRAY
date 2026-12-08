@@ -9,6 +9,29 @@ const pruebaSchema = new Schema({
   areaLab: { type: String, default: '', trim: true },
 }, { _id: false });
 
+// ====== Componentes clínicos vinculados al servicio comercial ======
+const componenteLaboratorioSchema = new Schema({
+  servicioComponenteId: { type: Schema.Types.ObjectId, ref: 'servicioCollection', required: true },
+  codServicioComponente: { type: String, required: true, trim: true },
+  pruebaLabId: { type: Schema.Types.ObjectId, ref: 'pruebasLabCollection', required: true },
+  codPruebaLab: { type: String, required: true, trim: true },
+  nombrePruebaLab: { type: String, required: true, trim: true },
+  cantidadServicio: { type: Number, required: true, min: 1 },
+  numeroInstancias: { type: Number, default: 1, min: 1 },
+  modalidadInstancias: { type: String, default: 'UNICA' },
+  etiquetasInstancias: { type: [String], default: [] },
+}, { _id: false });
+
+// ====== Snapshot del servicio efectivamente seleccionado en el convenio ======
+const servicioSchema = new Schema({
+  servicioId: { type: Schema.Types.ObjectId, ref: 'servicioCollection', required: true },
+  codServicio: { type: String, required: true, trim: true },
+  nombreServicio: { type: String, required: true, trim: true },
+  claseServicio: { type: String, enum: ['INDIVIDUAL', 'PAQUETE'], required: true },
+  tipoServicio: { type: String, default: '', trim: true },
+  componentesLaboratorio: { type: [componenteLaboratorioSchema], default: [] },
+}, { _id: false });
+
 const pacienteSchema = new Schema({
   clave: { type: String, required: true, trim: true },
   pacienteId: { type: Schema.Types.ObjectId, ref: 'pacientesCollection', default: null },
@@ -24,6 +47,8 @@ const pacienteSchema = new Schema({
   edadDeclarada: { type: Number, default: null, min: 0 },
   unidadEdad: { type: String, enum: ['ANIOS', 'MESES', 'DIAS'], default: 'ANIOS' },
   telefono: { type: String, default: '', trim: true },
+  servicios: { type: [servicioSchema], default: [] },
+  // ====== Histórico previo a 6A.7, solo para lectura ======
   pruebas: { type: [pruebaSchema], default: [] },
 }, { _id: false });
 
