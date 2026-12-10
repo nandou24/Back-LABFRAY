@@ -321,6 +321,13 @@ const HistorialSchema = new Schema({
 
 const CotizacionSchema = Schema(
   {
+    // ====== Sede de origen; historicos sin sede no se asignan automaticamente ======
+    sucursalId: {
+      type: Schema.Types.ObjectId,
+      ref: "sucursalesCollection",
+      default: null,
+      index: true,
+    },
     codCotizacion: {
       type: String,
       required: true,

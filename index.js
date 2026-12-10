@@ -174,6 +174,12 @@ app.use(
   require("./routes/Gestion/recepcionMuestrasSucursalRoute"),
 );
 
+// Envio de muestras sucursal
+app.use(
+  "/api/envioMuestrasSucursal",
+  require("./routes/Gestion/envioMuestrasSucursalRoute"),
+);
+
 //!Levantar el servidor
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {

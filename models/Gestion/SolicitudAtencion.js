@@ -1153,6 +1153,13 @@ const UnidadLaboratorioSchema = new Schema(
 
 const SolicitudAtencionSchema = new Schema(
   {
+    // ====== Sede de origen; historicos sin sede no se asignan automaticamente ======
+    sucursalId: {
+      type: Schema.Types.ObjectId,
+      ref: "sucursalesCollection",
+      default: null,
+      index: true,
+    },
     codSolicitud: { type: String, required: true, unique: true, trim: true },
     // ====== Identificación de laboratorio ======
 

@@ -41,6 +41,13 @@ const DetallePagoSchema = new Schema({
 
 const PagoSchema = new Schema(
   {
+    // ====== Sede de origen; historicos sin sede no se asignan automaticamente ======
+    sucursalId: {
+      type: Schema.Types.ObjectId,
+      ref: "sucursalesCollection",
+      default: null,
+      index: true,
+    },
     codPago: { type: String, unique: true },
     cotizacionId: {
       type: Schema.Types.ObjectId,

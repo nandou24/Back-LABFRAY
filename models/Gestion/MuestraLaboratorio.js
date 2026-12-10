@@ -476,6 +476,13 @@ const ReversionTomaRecepcionSchema = new Schema(
 
 const MuestraLaboratorioSchema = new Schema(
   {
+    // ====== Sede de origen; historicos sin sede no se asignan automaticamente ======
+    sucursalId: {
+      type: Schema.Types.ObjectId,
+      ref: "sucursalesCollection",
+      default: null,
+      index: true,
+    },
     // ====== Solicitud ======
 
     solicitudAtencionId: {
