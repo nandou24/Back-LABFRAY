@@ -109,6 +109,8 @@ const recepcionSucursalSchema = new Schema({
   referenciaRemision: { type: String, default: '', trim: true, maxlength: 120 },
   observacionRemision: { type: String, default: '', trim: true, maxlength: 2000 },
   estado: { type: String, enum: ['DISPONIBLE_PARA_ENVIO', 'EN_PREPARACION', 'DESPACHADO', 'RECIBIDO_COMPLETO', 'RECIBIDO_CON_DIFERENCIAS'], default: 'DISPONIBLE_PARA_ENVIO', index: true },
+  // ====== Envíos preparados de esta recepción; el detalle de reservas vive en EnvioMuestrasSucursal ======
+  enviosPreparados: { type: [Schema.Types.ObjectId], ref: 'EnvioMuestrasSucursal', default: [] },
   pacientes: { type: [pacienteSchema], default: [] },
   recipientes: { type: [recipienteSchema], default: [] },
   recepcionSucursal: { type: temperaturaSchema, required: true },

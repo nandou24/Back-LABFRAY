@@ -1,6 +1,6 @@
 const { Router } = require('express');
 const { validarJWT } = require('../../middlewares/validar-token');
-const { contextoSucursal, bandeja, crearBorrador, actualizarBorrador, listarBorradores, obtenerBorrador } = require('../../controllers/Gestion/envioMuestrasSucursalController');
+const { contextoSucursal, bandeja, crearBorrador, actualizarBorrador, listarBorradores, obtenerBorrador, anularBorrador, validarIndiceReserva, registrarEnvio } = require('../../controllers/Gestion/envioMuestrasSucursalController');
 const router = Router();
 
 router.use(validarJWT);
@@ -13,10 +13,16 @@ router.use((req, res, next) => {
   next();
 });
 router.use(contextoSucursal);
+router.use(validarIndiceReserva);
 router.get('/bandeja', bandeja);
 router.get('/borradores', listarBorradores);
 router.get('/borradores/:id', obtenerBorrador);
 router.post('/borradores', crearBorrador);
 router.put('/borradores/:id', actualizarBorrador);
+
+router.post('/borradores/:id/anular', anularBorrador);
+router.post('/preparacion', registrarEnvio);
+// ====== Compatibilidad con el endpoint anterior de registro ======
+router.post('/registrar', registrarEnvio);
 
 module.exports = router;
